@@ -1,8 +1,11 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'dotenv';
 
-export const DEFAULT_ENV_PATH = '../tonpass-wallet-admin-be/.env';
+/** tevau-mock's own `.env`, found from this file so the shell's working directory doesn't matter. */
+export const DEFAULT_ENV_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', '.env');
+const SETUP_HINT = 'copy .env.example to .env and set MONGO_URI to the local Mongo admin-be/wallet-be use';
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 export interface Config {
@@ -14,8 +17,10 @@ export interface Config {
 
 /** Reads MONGO_URI + TEVAU_BSC_NETWORK from the env file; refuses any non-local host before connecting. */
 export function loadConfig(envPath = DEFAULT_ENV_PATH): Config {
-  const env = parse(readFileSync(resolve(envPath)));
-  if (!env.MONGO_URI) throw new Error(`MONGO_URI missing in ${envPath}`);
+  const path = resolve(envPath);
+  if (!existsSync(path)) throw new Error(`No env file at ${path}: ${SETUP_HINT}`);
+  const env = parse(readFileSync(path));
+  if (!env.MONGO_URI) throw new Error(`MONGO_URI missing in ${path}: ${SETUP_HINT}`);
   return { ...assertLocalUri(env.MONGO_URI), bscNetwork: env.TEVAU_BSC_NETWORK || 'testnet' };
 }
 

@@ -11,6 +11,8 @@ export function buildCard(p: {
   closedAt: Date | null;
   createdAt: Date;
   marker: Marker;
+  riskHoldSince?: Date | null;
+  frozenBy?: 'owner' | null;
 }) {
   return {
     userId: p.userId,
@@ -20,8 +22,8 @@ export function buildCard(p: {
     lastKnownTevauStatus: p.lastKnownTevauStatus,
     lifecycle: p.lifecycle,
     closedAt: p.closedAt,
-    riskHoldSince: null,
-    frozenBy: null,
+    riskHoldSince: p.riskHoldSince ?? null,
+    frozenBy: p.frozenBy ?? null,
     notifiedFreezeStatus: null,
     createdAt: p.createdAt,
     updatedAt: p.closedAt ?? p.createdAt,
