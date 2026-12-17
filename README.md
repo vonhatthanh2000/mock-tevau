@@ -46,15 +46,19 @@ Every command prints `db <name> @ <host:port>` first. `seed` prints, per scenari
 | `refund-order` | refunded top-up order + pending `order` refund `"15.00"` | admin: `blocked` (unsupported source) |
 | `kyc-unverified` | account, KYC not started | wallet: KYC not started |
 | `kyc-rejected` | account, KYC rejected with a reason | wallet: KYC rejected |
-| `card-active` | approved KYC, paid open-card order, active card, card-created event, 4 purchases: cleared, refunded, reversed, declined | wallet: card + history |
+| `card-active` | approved KYC, paid open-card order, active card, card-created event, 4 purchases: cleared (paid in EUR, card charged in USD + FX fee), refunded, reversed, declined | wallet: card + history |
 | `card-pending-purchase` | as `card-active`, with one purchase only authorized | wallet: pending purchase |
 | `card-frozen` | approved KYC + card frozen by its owner | wallet: frozen |
 | `card-risk-hold` | approved KYC + card on Tevau risk hold since 1 h ago | wallet: risk hold |
-| `three-ds` | approved KYC + card + a pending 3DS check (5 min left) and an expired one | wallet: 3DS prompt |
-| `topup-orders` | top-ups: awaiting payment (15 min left), needs ops with an error, expired; they credit the user's first open card of the run, else none | wallet: orders list |
+| `three-ds` | approved KYC + card + a pending 3DS check (280 s left of Tevau's 290 s window) and an expired one | wallet: 3DS prompt |
+| `topup-orders` | top-ups: awaiting payment (30 min left), needs ops with an error, expired; they credit the user's first open card of the run, else none | wallet: orders list |
 | `refund-in-flight` | **only with `--include-in-flight`**: an `approved` `"20.00"` and a `sending` `"30.00"` refund | admin: `inFlight` |
 
 After `wipe` and `seed --all` on a DB with no other refunds or closed cards, admin-be's `GET /admin/onecard/refunds/summary` is: toSend `{1, "40.00"}`, waitingForPendingPurchases `{1, "25.00", pendingPurchaseCount 1}`, sentFromRefundFund `{1, "10.00"}`, inFlight `{0, "0.00"}`, lateHeldByTevau `{1, "12.30"}`, blocked `{4, "30.00"}`, amountUnknown `{1}`.
+
+## How close it is to real Tevau data
+
+Values Tevau sends follow its official docs (https://api-en.tevau.io, checked 2026-12-17): transaction `status` / `subStatus` / `subType` per event (Authorization `1/5/"1"`, declined `2/5/"13"`, Clearing `1/1/"12"`, Reversal `2/2/"5"`, Refund `2/null/"9"`), fees always present (`"0"` when none), `channel: "ECOMMERCE"`, ISO-2 merchant countries, 3DS answerable for 290 s with epoch-millisecond times, and open-card orders without a Tevau order number. Orders expire after wallet-be's 30 min. Ids deliberately stay `MOCK-…` (real ones look like `CIDV001007252153`, `CQ77262710`, `CT2607020455006212`); the full comparison is in `tasks/2026-12-17-tevau-seeder/TEVAU-DOCS-CHECK.md`. `test/wallet-be-schema.ts` restates the documented codes, so a builder that drifts fails `npm test`.
 
 ## Warnings
 

@@ -39,7 +39,6 @@ function openCard(ctx: ScenarioContext, lastFour: string, extra: Partial<Paramet
 /** Approved KYC, the paid open-card order that produced the card, the card and its CardCreate event. */
 function issuedCard(ctx: ScenarioContext, lastFour: string, extra: Partial<Parameters<typeof buildCard>[0]> = {}): ScenarioDocs {
   const card = openCard(ctx, lastFour, extra);
-  const tevauOrderNo = ctx.nextId('TEVAU-ORDER');
   const order = buildOrder({
     orderCode: ctx.nextId('ORDER'),
     userId: ctx.user.userId,
@@ -55,11 +54,11 @@ function issuedCard(ctx: ScenarioContext, lastFour: string, extra: Partial<Param
     marker: ctx.marker,
     txHash: ctx.nextTxHash(),
     isPaid: true,
-    tevauOrderNo,
+    // wallet-be completes a virtual-card order with only the cardId (no Tevau order number).
     fulfillAttempts: 1,
     updatedAt: card.createdAt,
   });
-  const event = buildCardEvent({ eventType: 'CardCreate', cardId: card.cardId, reference: tevauOrderNo, createdAt: card.createdAt, marker: ctx.marker });
+  const event = buildCardEvent({ eventType: 'CardCreate', cardId: card.cardId, reference: ctx.nextId('TEVAU-ORDER'), createdAt: card.createdAt, marker: ctx.marker });
   return {
     tevau_accounts: [account(ctx, 'approved', 'passed')],
     tevau_orders: [order],
@@ -73,8 +72,11 @@ function approvedWithCard(ctx: ScenarioContext, lastFour: string, extra: Partial
   return { tevau_accounts: [account(ctx, 'approved', 'passed')], tevau_cards: [openCard(ctx, lastFour, extra)] };
 }
 
-function purchase(ctx: ScenarioContext, cardId: string, merchantName: string, events: EventInput[]) {
+type Abroad = { transCurrency: string; merchantCountry: string; merchantCity: string };
+
+function purchase(ctx: ScenarioContext, cardId: string, merchantName: string, events: EventInput[], abroad?: Abroad) {
   return buildTransaction({
+    ...abroad,
     orderId: ctx.nextId('TX'),
     subOrderIds: () => ctx.nextId('SUB'),
     cardId,
@@ -110,21 +112,28 @@ export const cardActive: Scenario = {
     const t = (days: number) => ago(ctx, days * DAY_MS);
     const later = (d: Date, ms: number) => new Date(d.getTime() + ms);
     docs.tevau_transactions = [
-      purchase(ctx, cardId, 'Mock Groceries', [
-        { eventType: 'Authorization', at: t(6), amount: '23.45', status: 1 },
-        { eventType: 'Clearing', at: later(t(6), DAY_MS), amount: '23.45', status: 1, subStatus: 1 },
-      ]),
+      // Paid abroad: €21.50 at the merchant, 23.45 USD on the card plus a 0.47 FX fee.
+      purchase(
+        ctx,
+        cardId,
+        'Mock Groceries',
+        [
+          { eventType: 'Authorization', at: t(6), amount: '23.45', merchantAmount: '21.50', fxFee: '0.47' },
+          { eventType: 'Clearing', at: later(t(6), DAY_MS), amount: '23.45', merchantAmount: '21.50', fxFee: '0.47' },
+        ],
+        { transCurrency: 'EUR', merchantCountry: 'DE', merchantCity: 'Berlin' },
+      ),
       purchase(ctx, cardId, 'Mock Shoes', [
-        { eventType: 'Authorization', at: t(5), amount: '59.90', status: 1 },
-        { eventType: 'Clearing', at: later(t(5), DAY_MS), amount: '59.90', status: 1, subStatus: 1 },
-        { eventType: 'Refund', at: t(2), amount: '59.90', status: 2 },
+        { eventType: 'Authorization', at: t(5), amount: '59.90' },
+        { eventType: 'Clearing', at: later(t(5), DAY_MS), amount: '59.90' },
+        { eventType: 'Refund', at: t(2), amount: '59.90' },
       ]),
       purchase(ctx, cardId, 'Mock Hotel', [
-        { eventType: 'Authorization', at: t(4), amount: '120.00', status: 1 },
-        { eventType: 'Reversal', at: later(t(4), 2 * HOUR_MS), amount: '120.00', status: 2, subStatus: 2 },
+        { eventType: 'Authorization', at: t(4), amount: '120.00' },
+        { eventType: 'Reversal', at: later(t(4), 2 * HOUR_MS), amount: '120.00' },
       ]),
       purchase(ctx, cardId, 'Mock Electronics', [
-        { eventType: 'Authorization', at: t(3), amount: '899.00', status: 2, failureReason: 'Insufficient balance' },
+        { eventType: 'Authorization', at: t(3), amount: '899.00', declined: true, failureReason: 'Insufficient balance' },
       ]),
     ];
     return docs;
@@ -138,7 +147,7 @@ export const cardPendingPurchase: Scenario = {
     const docs = issuedCard(ctx, '5151');
     const cardId = String(docs.tevau_cards![0].cardId);
     docs.tevau_transactions = [
-      purchase(ctx, cardId, 'Mock Coffee', [{ eventType: 'Authorization', at: ago(ctx, 30 * MINUTE_MS), amount: '4.80', status: 1 }]),
+      purchase(ctx, cardId, 'Mock Coffee', [{ eventType: 'Authorization', at: ago(ctx, 30 * MINUTE_MS), amount: '4.80' }]),
     ];
     return docs;
   },
@@ -171,12 +180,12 @@ export const threeDs: Scenario = {
         merchantName,
         amount,
         createdAt,
-        expiresAt: new Date(createdAt.getTime() + 10 * MINUTE_MS),
         status,
         marker: ctx.marker,
       });
     docs.tevau_three_ds_challenges = [
-      challenge('pending', ago(ctx, 5 * MINUTE_MS), 'Mock Airline', '245.00'),
+      // Received 10 s ago: 280 s left of Tevau's 290 s window.
+      challenge('pending', ago(ctx, 10_000), 'Mock Airline', '245.00'),
       challenge('expired', ago(ctx, DAY_MS), 'Mock Marketplace', '18.99'),
     ];
     return docs;
@@ -206,7 +215,7 @@ export const topupOrders: Scenario = {
       });
     return {
       tevau_orders: [
-        // Created now: expiresAt = now + 15 min.
+        // Created now: expiresAt = now + 30 min.
         topup('awaiting_payment', ctx.now, '50.00', '1.00', '51.00'),
         topup('needs_ops', ago(ctx, 3 * HOUR_MS), '100.00', '2.00', '102.00', {
           txHash: ctx.nextTxHash(),
@@ -215,7 +224,8 @@ export const topupOrders: Scenario = {
           lastError: 'Mock: Tevau rechargeCard failed (2020012 card status not allowed)',
           updatedAt: ago(ctx, HOUR_MS),
         }),
-        topup('expired', ago(ctx, 2 * DAY_MS), '20.00', '0.40', '20.40', { updatedAt: ago(ctx, 2 * DAY_MS - 15 * MINUTE_MS) }),
+        // Swept 40 min after creation: 30 min TTL + wallet-be's 10 min grace.
+        topup('expired', ago(ctx, 2 * DAY_MS), '20.00', '0.40', '20.40', { updatedAt: ago(ctx, 2 * DAY_MS - 40 * MINUTE_MS) }),
       ],
     };
   },

@@ -6,7 +6,8 @@ import { usdToRaw } from './refund.js';
 /** Fixed, valid mock addresses: wallet-be ABI-encodes receiveAddress for unpaid orders. */
 export const MOCK_USDT_ADDRESS = mockAddress('tevau-mock:usdt');
 export const MOCK_RECEIVE_ADDRESS = mockAddress('tevau-mock:receive');
-const ORDER_TTL_MS = 15 * 60 * 1000;
+/** wallet-be's ORDER_TTL_MS (src/tevau-card/order/tevau-order.service.ts). */
+export const ORDER_TTL_MS = 30 * 60 * 1000;
 
 export type OrderStatus =
   | 'awaiting_payment' | 'submitted' | 'paid' | 'fulfilling'

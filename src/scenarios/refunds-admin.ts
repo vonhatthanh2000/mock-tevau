@@ -23,7 +23,7 @@ export const refundOnHold: Scenario = {
   build(ctx) {
     const c = card(ctx, '2525', 'closed');
     const tx = purchase(ctx, c.cardId, 'Mock Coffee', [
-      { eventType: 'Authorization', at: ago(ctx, 3 * HOUR_MS), amount: '7.50', status: 1 },
+      { eventType: 'Authorization', at: ago(ctx, 3 * HOUR_MS), amount: '7.50' },
     ]);
     return { tevau_cards: [c], tevau_refunds: [closeRefund(ctx, c, '25.00')], tevau_transactions: [tx] };
   },
@@ -52,9 +52,9 @@ export const refundLate: Scenario = {
       paidAt,
     });
     const tx = purchase(ctx, c.cardId, 'Mock Shoes', [
-      { eventType: 'Authorization', at: new Date(closedAt.getTime() - DAY_MS), amount: '12.30', status: 1 },
-      { eventType: 'Clearing', at: new Date(closedAt.getTime() - DAY_MS + HOUR_MS), amount: '12.30', status: 1, subStatus: 1 },
-      { eventType: 'Refund', at: new Date(closedAt.getTime() + 30 * MINUTE_MS), amount: '12.30', status: 2 },
+      { eventType: 'Authorization', at: new Date(closedAt.getTime() - DAY_MS), amount: '12.30' },
+      { eventType: 'Clearing', at: new Date(closedAt.getTime() - DAY_MS + HOUR_MS), amount: '12.30' },
+      { eventType: 'Refund', at: new Date(closedAt.getTime() + 30 * MINUTE_MS), amount: '12.30' },
     ]);
     return { tevau_cards: [c], tevau_refunds: [refund], tevau_transactions: [tx] };
   },

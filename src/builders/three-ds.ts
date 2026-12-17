@@ -1,6 +1,9 @@
 import { ObjectId } from 'mongodb';
 import type { Marker } from '../db.js';
 
+/** Tevau 3.15: an answer is accepted for 290 s after the 3DS webhook. */
+export const THREE_DS_WINDOW_MS = 290_000;
+
 export type ThreeDsStatus = 'pending' | 'deciding' | 'approved' | 'rejected' | 'expired';
 
 /** Every field of wallet-be's TevauThreeDsChallenge schema (pinned 4adf1d20), plus timestamps. */
@@ -12,10 +15,10 @@ export function buildThreeDs(p: {
   merchantName: string;
   amount: string;
   createdAt: Date;
-  expiresAt: Date;
   status: ThreeDsStatus;
   marker: Marker;
 }) {
+  const expiresAt = new Date(p.createdAt.getTime() + THREE_DS_WINDOW_MS);
   return {
     authId: p.authId,
     cardId: p.cardId,
@@ -24,14 +27,14 @@ export function buildThreeDs(p: {
     merchantName: p.merchantName,
     amount: p.amount,
     currency: 'USD',
-    // Kept as Tevau would send them (text); wallet-be never derives expiry from these.
+    // Tevau 8.4 sends all four as epoch milliseconds; wallet-be keeps them as text and never derives expiry from them.
     tevauTimes: {
-      expiredTime: p.expiresAt.toISOString().replace('T', ' ').slice(0, 19),
-      createdTime: p.createdAt.toISOString().replace('T', ' ').slice(0, 19),
-      expireTimeStamp: String(p.expiresAt.getTime()),
+      expiredTime: String(expiresAt.getTime()),
+      createdTime: String(p.createdAt.getTime()),
+      expireTimeStamp: String(expiresAt.getTime()),
       createTimeStamp: String(p.createdAt.getTime()),
     },
-    expiresAt: p.expiresAt,
+    expiresAt,
     status: p.status,
     attemptedApprove: null,
     decidedBy: null,

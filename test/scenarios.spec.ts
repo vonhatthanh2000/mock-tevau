@@ -4,6 +4,7 @@ import { SCENARIOS } from '../src/scenarios/index.js';
 import { planSeed } from '../src/seed.js';
 import {
   ENUMS, EVENT_FIELDS, EVM_ADDRESS, NO_UPDATED_AT, OPTIONAL_FIELDS, SCHEMA_FIELDS, THREE_DS_TIME_FIELDS, TX_HASH, USD,
+  TEVAU_DOCS,
 } from './wallet-be-schema.js';
 
 type Doc = Record<string, any>;
@@ -113,6 +114,57 @@ describe.each(SCENARIOS.map((s) => [s.name, s] as const))('%s', (_name, scenario
   });
 });
 
+describe.each(SCENARIOS.map((s) => [s.name, s] as const))("%s matches Tevau's documented values", (_name, scenario) => {
+  const docs = planSeed({ scenarios: [scenario], chain, roleId: null, now }).scenarios[0].docs as Record<string, Doc[]>;
+
+  it('purchases: event codes per type, fees always set, channel, ISO country/currency, MCC', () => {
+    for (const t of docs.tevau_transactions ?? []) {
+      expect(TEVAU_DOCS.channel).toContain(t.channel);
+      expect(t.merchantCountry).toMatch(TEVAU_DOCS.isoCountry);
+      expect(t.transCurrency).toMatch(TEVAU_DOCS.isoCurrency);
+      expect(t.mccCode).toMatch(TEVAU_DOCS.mcc);
+      for (const e of t.events) {
+        expect(TEVAU_DOCS.status).toContain(e.status);
+        expect(TEVAU_DOCS.subStatus).toContain(e.subStatus);
+        expect(TEVAU_DOCS.subType).toContain(e.subType);
+        const key = e.eventType === 'Authorization' && e.status === 2 ? 'declined Authorization' : e.eventType;
+        expect([e.status, e.subStatus, e.subType], `${t.merchantName} ${key}`).toEqual(TEVAU_DOCS.eventCodes[key]);
+        for (const fee of ['fxFee', 'authorizationFee', 'atmFee', 'cardFixedAmount']) expect(e[fee]).toMatch(USD);
+        if (e.principal !== null) expect(e.principal).toMatch(USD);
+        // A foreign purchase charges the card in USD with an FX fee.
+        if (t.transCurrency !== 'USD' && e.principal !== null) expect(Number(e.fxFee)).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('3DS: 290 s window and epoch-ms times', () => {
+    for (const c of docs.tevau_three_ds_challenges ?? []) {
+      expect(c.expiresAt.getTime() - c.createdAt.getTime()).toBe(TEVAU_DOCS.threeDsWindowMs);
+      for (const v of Object.values(c.tevauTimes)) expect(v).toMatch(TEVAU_DOCS.epochMs);
+      expect(Number(c.tevauTimes.expireTimeStamp)).toBe(c.expiresAt.getTime());
+      expect(Number(c.tevauTimes.createTimeStamp)).toBe(c.createdAt.getTime());
+    }
+  });
+
+  it('orders: 30 min TTL, swept 40 min after creation, open_card without a Tevau order number', () => {
+    for (const o of docs.tevau_orders ?? []) {
+      expect(o.expiresAt.getTime() - o.createdAt.getTime()).toBe(TEVAU_DOCS.orderTtlMs);
+      if (o.status === 'expired') {
+        expect(o.updatedAt.getTime() - o.createdAt.getTime()).toBe(TEVAU_DOCS.orderTtlMs + TEVAU_DOCS.orderGraceMs);
+      }
+      if (o.kind === 'open_card') expect(o.tevauOrderNo).toBeNull();
+    }
+  });
+
+  it("card events reference their own MOCK- id, never an order's tevauOrderNo", () => {
+    const orderNos = new Set((docs.tevau_orders ?? []).map((o) => o.tevauOrderNo).filter(Boolean));
+    for (const e of docs.tevau_card_events ?? []) {
+      expect(e.reference).toMatch(/^MOCK-/);
+      expect(orderNos.has(e.reference)).toBe(false);
+    }
+  });
+});
+
 describe('scenario states the wallet screens rely on', () => {
   const build = (name: string) => {
     const scenario = SCENARIOS.find((s) => s.name === name)!;
@@ -131,11 +183,19 @@ describe('scenario states the wallet screens rely on', () => {
     expect(build('kyc-rejected').tevau_accounts[0]).toMatchObject({ kycStatus: 'rejected', kycSubmittedAt: null });
   });
 
+  it('card-active: the cleared purchase is paid in EUR, the card charged in USD with an FX fee', () => {
+    const groceries = build('card-active').tevau_transactions[0];
+    expect(groceries).toMatchObject({ transCurrency: 'EUR', merchantCountry: 'DE' });
+    expect(groceries.events[0]).toMatchObject({ transAmount: '21.50', principal: '23.45', fxFee: '0.47' });
+  });
+
   it('card-active: completed order with tx, open active card, CardCreate event, 4 purchase outcomes', () => {
     const d = build('card-active');
     expect(d.tevau_orders[0]).toMatchObject({ kind: 'open_card', status: 'completed', cardId: d.tevau_cards[0].cardId });
     expect(d.tevau_orders[0].paidAmountRaw).toBe(d.tevau_orders[0].amountRaw);
-    expect(d.tevau_card_events[0]).toMatchObject({ eventType: 'CardCreate', reference: d.tevau_orders[0].tevauOrderNo });
+    expect(d.tevau_orders[0].tevauOrderNo).toBeNull();
+    expect(d.tevau_card_events[0].eventType).toBe('CardCreate');
+    expect(d.tevau_card_events[0].reference).toMatch(/^MOCK-/);
     expect(d.tevau_cards[0]).toMatchObject({ lifecycle: 'open', lastKnownTevauStatus: 'active' });
     const last = (t: Doc) => t.events[t.events.length - 1];
     expect(d.tevau_transactions.map((t) => last(t).eventType)).toEqual(['Clearing', 'Refund', 'Reversal', 'Authorization']);
@@ -154,19 +214,19 @@ describe('scenario states the wallet screens rely on', () => {
     expect(now.getTime() - risk.riskHoldSince.getTime()).toBe(60 * MIN);
   });
 
-  it('three-ds: one pending expiring in 5 min, one expired', () => {
+  it('three-ds: one pending with 280 s left of the 290 s window, one expired', () => {
     const [pending, expired] = build('three-ds').tevau_three_ds_challenges;
     expect(pending.status).toBe('pending');
-    expect(pending.expiresAt.getTime() - now.getTime()).toBe(5 * MIN);
+    expect(pending.expiresAt.getTime() - now.getTime()).toBe(280_000);
     expect(expired.status).toBe('expired');
     expect(expired.expiresAt.getTime()).toBeLessThan(now.getTime());
   });
 
-  it('topup-orders: awaiting (15 min left, unpaid), needs_ops with lastError, expired', () => {
+  it('topup-orders: awaiting (30 min left, unpaid), needs_ops with lastError, expired', () => {
     const [awaiting, needsOps, expired] = build('topup-orders').tevau_orders;
     expect(awaiting).toMatchObject({ kind: 'topup', status: 'awaiting_payment', paidAmountRaw: null });
     expect(awaiting).not.toHaveProperty('txHash');
-    expect(awaiting.expiresAt.getTime() - now.getTime()).toBe(15 * MIN);
+    expect(awaiting.expiresAt.getTime() - now.getTime()).toBe(30 * MIN);
     expect(needsOps.status).toBe('needs_ops');
     expect(needsOps.lastError).toMatch(/.+/);
     expect(expired.status).toBe('expired');
